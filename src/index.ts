@@ -25,7 +25,7 @@ import {
   stateKey,
   wantsAlert,
 } from "./events";
-import { type PollCredentialsBody, hookServerKey, hookTarget, pollCredentials } from "./servers";
+import { type PollCredentialsBody, hookServerKey, hookTarget, pollCredentials, sameServer } from "./servers";
 
 export interface Env {
   DB: D1Database;
@@ -216,14 +216,20 @@ async function setPollCredentials(req: Request, env: Env): Promise<Response> {
     return new Response(null, { status: 204 });
   }
   const sealed = await seal(env.POLL_KEY_SECRET, creds.server.apiKey);
+  const original = creds.serverKey
+    ? await env.DB.prepare("SELECT server_url FROM poll_servers WHERE relay_token = ? AND server_key = ''")
+        .bind(token)
+        .first<{ server_url: string }>()
+    : null;
   await env.DB.batch([
     env.DB.prepare(
       "INSERT INTO poll_servers (relay_token, server_key, server_url, poll_key, last_poll_error, updated_at) " +
         "VALUES (?, ?, ?, ?, NULL, ?) ON CONFLICT(relay_token, server_key) DO UPDATE SET server_url = excluded.server_url, " +
         "poll_key = excluded.poll_key, last_poll_error = NULL, updated_at = excluded.updated_at",
     ).bind(token, creds.serverKey, creds.server.url, sealed, Date.now()),
-    // An upgraded app re-registers its original server under a real key; without this it'd be polled (and shown) twice.
-    ...(creds.serverKey ? forget("") : []),
+    // An upgraded app re-registering its original server under a real key: without this it'd be polled (and shown)
+    // twice. A different server is a second one, and the original keeps being polled.
+    ...(original && sameServer(original.server_url, creds.server.url) ? forget("") : []),
     clearOldCopy,
     // The upgraded phone's webhook still uses the key-less URL in this server's Bambuddy.
     ...(creds.legacyHook

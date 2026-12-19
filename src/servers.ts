@@ -6,6 +6,9 @@ const SERVER_KEY = /^[A-Za-z0-9-]{1,64}$/;
 
 export const isServerKey = (s: string) => SERVER_KEY.test(s);
 
+/** The base URL the relay polls a server at: its origin and path, with one trailing slash. */
+const pollBase = (server: URL) => server.origin + server.pathname.replace(/\/?$/, "/");
+
 /** POST /v1/poll-credentials body. */
 export interface PollCredentialsBody {
   relay_token?: string;
@@ -39,9 +42,18 @@ export function pollCredentials(body: PollCredentialsBody): PollCredentials | { 
   if (server.protocol !== "https:") return { error: "Bambuddy must be reachable over https for background updates" };
   return {
     serverKey,
-    server: { url: server.origin + server.pathname.replace(/\/?$/, "/"), apiKey: body.api_key },
+    server: { url: pollBase(server), apiKey: body.api_key },
     legacyHook,
   };
+}
+
+/** Whether two server URLs are the same server once normalised the way the relay stores them. */
+export function sameServer(a: string, b: string): boolean {
+  try {
+    return pollBase(new URL(a)) === pollBase(new URL(b));
+  } catch {
+    return false;
+  }
 }
 
 /** POST /v1/hook/<relay_token>[/<server_key>]: whose webhook a path is (server_key "" for the key-less form), or null if it isn't one. */

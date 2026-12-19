@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
 import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
-import { hookServerKey, hookTarget, pollCredentials } from "../src/servers";
+import { hookServerKey, hookTarget, pollCredentials, sameServer } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -267,6 +267,24 @@ describe("More than one Bambuddy server", () => {
       });
     }
     expect(pollCredentials({ relay_token: "t", server_key: "a".repeat(64) })).toMatchObject({ serverKey: "a".repeat(64) });
+  });
+
+  it("only lets a keyed server replace the original entry when it's the same server", () => {
+    const original = "https://bambuddy.example.test/";
+    const keyed = (server_url: string) => {
+      const creds = pollCredentials({ relay_token: "t", server_url, api_key: "bb_k", server_key: shop.server_key });
+      if ("error" in creds || !creds.server) throw new Error("expected credentials");
+      return creds.server.url;
+    };
+    // Same server, however the app writes the URL: the '' entry goes.
+    expect(sameServer(original, keyed("https://bambuddy.example.test"))).toBe(true);
+    expect(sameServer(original, keyed("https://BAMBUDDY.example.test:443/"))).toBe(true);
+    expect(sameServer("https://bambuddy.example.test/sub/", keyed("https://bambuddy.example.test/sub"))).toBe(true);
+    // A second server: the '' entry stays.
+    expect(sameServer(original, keyed("https://shop.example.test/"))).toBe(false);
+    expect(sameServer(original, keyed("https://bambuddy.example.test/other/"))).toBe(false);
+    expect(sameServer(original, keyed("https://bambuddy.example.test:8443/"))).toBe(false);
+    expect(sameServer("not a url", original)).toBe(false);
   });
 
   it("reads both webhook path forms", () => {
