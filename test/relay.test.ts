@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
 import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
+import { pollCredentials } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -219,5 +220,49 @@ describe("More than one Bambuddy server", () => {
     const homeRows = new Map([["X1C", x1c(home, "printing")]]);
     expect(rowsFromStatuses(printers, idle, homeRows, now)).toMatchObject([{ printer: "X1C", phase: "stopped" }]);
     expect(rowsFromStatuses(printers, idle, new Map(), now)).toEqual([]);
+  });
+
+  it("reads poll credentials in today's shape as the original server", () => {
+    expect(pollCredentials({ relay_token: "t", server_url: "https://bambuddy.example.test/sub", api_key: "bb_k" })).toEqual({
+      serverKey: "",
+      server: { url: "https://bambuddy.example.test/sub/", apiKey: "bb_k" },
+    });
+    expect(pollCredentials({ relay_token: "t", server_url: "https://bambuddy.example.test", api_key: "bb_k", server_key: "" })).toMatchObject({
+      serverKey: "",
+      server: { url: "https://bambuddy.example.test/" },
+    });
+    // No URL or key: stop polling that server.
+    expect(pollCredentials({ relay_token: "t" })).toEqual({ serverKey: "", server: null });
+    expect(pollCredentials({ relay_token: "t", server_url: "http://bambuddy.example.test", api_key: "bb_k" })).toHaveProperty("error");
+    expect(pollCredentials({ relay_token: "t", server_url: "not a url", api_key: "bb_k" })).toEqual({ error: "bad server_url" });
+  });
+
+  it("reads a server_key, and ignores a server_name", () => {
+    // A name in the request is ignored: the app keeps server names on the phone.
+    const body = {
+      relay_token: "t",
+      server_url: "https://shop.example.test/",
+      api_key: "bb_k",
+      server_key: shop.server_key,
+      server_name: "Workshop",
+    };
+    expect(pollCredentials(body)).toEqual({
+      serverKey: shop.server_key,
+      server: { url: "https://shop.example.test/", apiKey: "bb_k" },
+    });
+    expect(pollCredentials({ relay_token: "t", server_key: home.server_key })).toEqual({
+      serverKey: home.server_key,
+      server: null,
+    });
+    expect(pollCredentials({ relay_token: "t", server_key: "A-Z-0-9" })).toMatchObject({ serverKey: "A-Z-0-9" });
+  });
+
+  it("rejects malformed server_keys", () => {
+    for (const server_key of ["has space", "under_score", "../hook", "a".repeat(65), 42 as unknown as string]) {
+      expect(pollCredentials({ relay_token: "t", server_url: "https://bambuddy.example.test", api_key: "bb_k", server_key })).toEqual({
+        error: "bad server_key",
+      });
+    }
+    expect(pollCredentials({ relay_token: "t", server_key: "a".repeat(64) })).toMatchObject({ serverKey: "a".repeat(64) });
   });
 });
