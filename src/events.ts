@@ -27,6 +27,8 @@ export interface PrintItem {
   startAt: number;
   finishAt: number;
   jobName: string;
+  /** The app's id for the Bambuddy server the printer is on (the app shows its name). Absent for the phone's original server. */
+  server?: string;
 }
 
 /** Must match PrintsActivityAttributes.ContentState in the app. */
@@ -57,6 +59,8 @@ export interface PrintRow {
   updated_at: number;
   layer?: number;
   total_layers?: number;
+  /** Which of the phone's Bambuddy servers the printer is on: the app's id for it, "" for the original one. */
+  server_key?: string;
 }
 
 /** Bambuddy formats durations as "2h 5m" or "45m" ("Unknown" when missing). */
@@ -202,7 +206,7 @@ export function activityState(rows: PrintRow[], nowS: number): ActivityState {
     if (ra !== rb) return ra - rb;
     const af = a.finish_at || Number.MAX_SAFE_INTEGER;
     const bf = b.finish_at || Number.MAX_SAFE_INTEGER;
-    return af - bf || a.printer.localeCompare(b.printer);
+    return af - bf || (a.server_key ?? "").localeCompare(b.server_key ?? "") || a.printer.localeCompare(b.printer);
   });
   return {
     prints: keep.slice(0, MAX_ROWS).map((r) => ({
@@ -214,6 +218,7 @@ export function activityState(rows: PrintRow[], nowS: number): ActivityState {
       startAt: isActive(r.phase) && r.phase !== "paused" ? impliedStart(r) : 0,
       finishAt: r.finish_at,
       jobName: r.job,
+      ...(r.server_key ? { server: r.server_key } : {}),
     })),
     printing: keep.filter((r) => r.phase === "printing" || r.phase === "preparing").length,
     paused: keep.filter((r) => r.phase === "paused").length,
@@ -225,7 +230,13 @@ export function activityState(rows: PrintRow[], nowS: number): ActivityState {
 /** Change detector that ignores the clock (and tiny ETA jitter). */
 export function stateKey(s: ActivityState): string {
   return JSON.stringify(
-    s.prints.map((p) => [p.printer, p.phase, p.progress, p.layer, Math.round(p.finishAt / 120)]).concat([[s.printing, s.paused, s.errors]]),
+    s.prints
+      .map((p) => {
+        const row: (string | number)[] = [p.printer, p.phase, p.progress, p.layer, Math.round(p.finishAt / 120)];
+        // Same-named printers on different servers are different rows.
+        return p.server === undefined ? row : [...row, p.server];
+      })
+      .concat([[s.printing, s.paused, s.errors]]),
   );
 }
 

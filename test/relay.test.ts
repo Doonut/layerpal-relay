@@ -165,3 +165,59 @@ describe("Bambuddy webhook mapping", () => {
     expect(JSON.stringify(p).length).toBeLessThan(4096);
   });
 });
+
+describe("More than one Bambuddy server", () => {
+  const now = 1_800_000_000;
+  const home = { server_key: "0f3c2a9e-1111-4c1b-9a51-6a0e5d1b2c3d" };
+  const shop = { server_key: "7d1e4b20-2222-4f0a-8c3e-9b8a7c6d5e4f" };
+  const x1c = (server: { server_key: string }, phase: string): PrintRow => ({
+    printer: "X1C",
+    phase,
+    progress: 50,
+    finish_at: now + 600,
+    job: "Bracket",
+    updated_at: now,
+    ...server,
+  });
+
+  it("keeps same-named printers on two servers as separate rows, tagged with their server", () => {
+    const s = activityState([x1c(shop, "printing"), x1c(home, "printing")], now);
+    expect(s.prints.map((p) => [p.server, p.printer])).toEqual([
+      [home.server_key, "X1C"],
+      [shop.server_key, "X1C"],
+    ]);
+    expect(s.printing).toBe(2);
+  });
+
+  it("only tags rows from a keyed server", () => {
+    const s = activityState(
+      [
+        { ...x1c(home, "printing"), printer: "A1" },
+        { ...x1c({ server_key: "" }, "printing"), printer: "P1S" },
+        { printer: "Mini", phase: "printing", progress: 5, finish_at: now + 600, job: "Clip", updated_at: now },
+      ],
+      now,
+    );
+    const byPrinter = Object.fromEntries(s.prints.map((p) => [p.printer, p]));
+    expect(byPrinter.A1.server).toBe(home.server_key);
+    // The original server's rows look exactly as they did before servers had keys.
+    for (const name of ["P1S", "Mini"]) expect(byPrinter[name]).not.toHaveProperty("server");
+  });
+
+  it("change key tells same-named printers on different servers apart", () => {
+    const homePaused = stateKey(activityState([x1c(home, "paused"), x1c(shop, "printing")], now));
+    const shopPaused = stateKey(activityState([x1c(home, "printing"), x1c(shop, "paused")], now));
+    expect(homePaused).not.toBe(shopPaused);
+    // Rows from the original server keep the key they had before servers existed.
+    const legacy: PrintRow = { printer: "X2D", phase: "printing", progress: 50, finish_at: now + 600, job: "B", updated_at: now };
+    expect(stateKey(activityState([{ ...legacy, server_key: "" }], now))).toBe(stateKey(activityState([legacy], now)));
+  });
+
+  it("only treats a printer as stopping if it was on the card for the same server", () => {
+    const printers = [{ id: 7, name: "X1C" }];
+    const idle = [{ id: 7, connected: true, state: "IDLE" }];
+    const homeRows = new Map([["X1C", x1c(home, "printing")]]);
+    expect(rowsFromStatuses(printers, idle, homeRows, now)).toMatchObject([{ printer: "X1C", phase: "stopped" }]);
+    expect(rowsFromStatuses(printers, idle, new Map(), now)).toEqual([]);
+  });
+});
