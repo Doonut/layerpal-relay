@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
 import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
-import { pollCredentials } from "../src/servers";
+import { hookTarget, pollCredentials } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -264,5 +264,29 @@ describe("More than one Bambuddy server", () => {
       });
     }
     expect(pollCredentials({ relay_token: "t", server_key: "a".repeat(64) })).toMatchObject({ serverKey: "a".repeat(64) });
+  });
+
+  it("reads both webhook path forms", () => {
+    const parts = (path: string) => path.split("/").filter(Boolean);
+    expect(hookTarget(parts("/v1/hook/abc123"))).toEqual({ relayToken: "abc123", serverKey: "" });
+    expect(hookTarget(parts(`/v1/hook/abc123/${shop.server_key}`))).toEqual({ relayToken: "abc123", serverKey: shop.server_key });
+    expect(hookTarget(parts("/v1/hook/abc123/not_a_key"))).toEqual({ error: "bad server_key" });
+    expect(hookTarget(parts("/v1/hook/abc123/has%20space"))).toEqual({ error: "bad server_key" });
+    expect(hookTarget(parts("/v1/hook/abc123/key/extra"))).toBeNull();
+    expect(hookTarget(parts("/v1/hook"))).toBeNull();
+    expect(hookTarget(parts("/v1/register"))).toBeNull();
+  });
+
+  it("tags alerts from a keyed server with its key, and leaves the original server's as they were", () => {
+    const w = { event: "print_failed", title: "Print failed", message: "Spaghetti", printer: "X1C" };
+    const original = alertPayload(w) as { aps: Record<string, unknown>; bambuddy: Record<string, unknown> };
+    expect(original.aps["thread-id"]).toBe("printer-X1C");
+    expect(original.bambuddy).toEqual({ event_type: "print_failed", printer_name: "X1C" });
+    expect(alertPayload(w, "")).toEqual(original);
+
+    const keyed = alertPayload(w, shop.server_key) as { aps: Record<string, unknown>; bambuddy: Record<string, unknown> };
+    expect(keyed.aps["thread-id"]).toBe(`printer-${shop.server_key}-X1C`);
+    expect(keyed.bambuddy).toEqual({ event_type: "print_failed", server_key: shop.server_key, printer_name: "X1C" });
+    expect(keyed.aps.alert).toEqual(original.aps.alert);
   });
 });

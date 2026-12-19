@@ -25,7 +25,7 @@ import {
   stateKey,
   wantsAlert,
 } from "./events";
-import { type PollCredentialsBody, pollCredentials } from "./servers";
+import { type PollCredentialsBody, hookTarget, pollCredentials } from "./servers";
 
 export interface Env {
   DB: D1Database;
@@ -119,7 +119,8 @@ export default {
       await deleteDevice(env, parts[2]);
       return new Response(null, { status: 204 });
     }
-    if (req.method === "POST" && parts[0] === "v1" && parts[1] === "hook" && parts[2]) return hook(req, env, parts[2]);
+    const target = req.method === "POST" ? hookTarget(parts) : null;
+    if (target) return "error" in target ? json({ error: target.error }, 400) : hook(req, env, target.relayToken, target.serverKey);
     return json({ error: "not found" }, 404);
   },
 
@@ -254,7 +255,7 @@ function upsertPrint(env: Env, relayToken: string, serverKey: string, r: PrintRo
   ).bind(relayToken, serverKey, r.printer, r.phase, r.progress, r.finish_at, r.job, r.updated_at, r.layer ?? 0, r.total_layers ?? 0);
 }
 
-async function hook(req: Request, env: Env, relayToken: string): Promise<Response> {
+async function hook(req: Request, env: Env, relayToken: string, serverKey: string): Promise<Response> {
   const device = await getDevice(env, relayToken);
   if (!device) return json({ error: "unknown device" }, 404);
   const w = await readJson<BambuddyWebhook>(req);
@@ -270,18 +271,18 @@ async function hook(req: Request, env: Env, relayToken: string): Promise<Respons
   console.log(JSON.stringify({ at: "hook", event: w.event, phase: update?.phase ?? null }));
   let started = false;
   if (update) {
-    await upsertPrint(env, relayToken, "", update).run();
+    await upsertPrint(env, relayToken, serverKey, update).run();
     const r = await syncActivity(env, key, device, nowS, { force: true, starter: update.printer });
     results.push(`activity:${r}`);
     started = r === "started";
   }
   // Start/progress normally only feed the card; if no card could be started, notify instead.
-  if (wantsAlert(w.event) || (w.event === "print_start" && !started)) results.push(await alert(env, key, device, w));
+  if (wantsAlert(w.event) || (w.event === "print_start" && !started)) results.push(await alert(env, key, device, w, serverKey));
   return json({ ok: true, results });
 }
 
-async function alert(env: Env, key: ApnsKey, device: DeviceRow, w: BambuddyWebhook): Promise<string> {
-  const r = await sendPush(key, device.device_token, alertPayload(w), {
+async function alert(env: Env, key: ApnsKey, device: DeviceRow, w: BambuddyWebhook, serverKey: string): Promise<string> {
+  const r = await sendPush(key, device.device_token, alertPayload(w, serverKey), {
     environment: device.environment,
     bundleId: env.APNS_BUNDLE_ID,
   });

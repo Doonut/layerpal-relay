@@ -34,3 +34,11 @@ export function pollCredentials(body: PollCredentialsBody): PollCredentials | { 
   if (server.protocol !== "https:") return { error: "Bambuddy must be reachable over https for background updates" };
   return { serverKey, server: { url: server.origin + server.pathname.replace(/\/?$/, "/"), apiKey: body.api_key } };
 }
+
+/** POST /v1/hook/<relay_token>[/<server_key>]: whose webhook a path is (server_key "" for the key-less form), or null if it isn't one. */
+export function hookTarget(parts: string[]): { relayToken: string; serverKey: string } | { error: string } | null {
+  if (parts[0] !== "v1" || parts[1] !== "hook" || !parts[2] || parts.length > 4) return null;
+  const serverKey = parts[3] ?? "";
+  if (serverKey && !isServerKey(serverKey)) return { error: "bad server_key" };
+  return { relayToken: parts[2], serverKey };
+}

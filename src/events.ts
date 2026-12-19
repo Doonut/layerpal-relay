@@ -240,8 +240,8 @@ export function stateKey(s: ActivityState): string {
   );
 }
 
-/** Same shape the app handles: aps + "bambuddy" custom dictionary. */
-export function alertPayload(w: BambuddyWebhook): Record<string, unknown> {
+/** Same shape the app handles: aps + "bambuddy" custom dictionary. serverKey: which of the phone's servers sent it. */
+export function alertPayload(w: BambuddyWebhook, serverKey = ""): Record<string, unknown> {
   const event = w.event ?? "unknown";
   const printer = typeof w.printer === "string" ? w.printer : undefined;
   const makerworld = event === "print_complete" && typeof w.makerworld_url === "string" ? w.makerworld_url : undefined;
@@ -261,9 +261,10 @@ export function alertPayload(w: BambuddyWebhook): Record<string, unknown> {
     category,
   };
   if (image) aps["mutable-content"] = 1;
-  if (printer) aps["thread-id"] = `printer-${printer}`;
+  if (printer) aps["thread-id"] = serverKey ? `printer-${serverKey}-${printer}` : `printer-${printer}`;
 
   const custom: Record<string, unknown> = { event_type: event };
+  if (serverKey) custom.server_key = serverKey;
   if (printer) custom.printer_name = printer;
   if (image) custom.image_url = image;
   if (makerworld) custom.makerworld_url = makerworld;
