@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS devices (
   last_state   TEXT,              -- hash of the last content-state pushed
   last_push_at INTEGER,
   last_poll_error TEXT,           -- unused since poll_servers (migration 0004)
-  start_sent_at INTEGER           -- epoch seconds of the last push-to-start; NULL once nothing is active
+  start_sent_at INTEGER,          -- epoch seconds of the last push-to-start; NULL once nothing is active
+  legacy_server_key TEXT          -- the server that key-less webhooks (/v1/hook/<relay_token>) belong to; NULL = the original one
 );
 
 -- The Bambuddy servers the relay polls for each phone. server_key is the app's id

@@ -15,6 +15,10 @@ INSERT INTO poll_servers (relay_token, server_key, server_url, poll_key, last_po
   SELECT relay_token, '', server_url, poll_key, last_poll_error, updated_at
   FROM devices WHERE server_url IS NOT NULL AND poll_key IS NOT NULL;
 
+-- An upgraded phone's webhook stays at the key-less URL in the Bambuddy it was set up
+-- in; once the app gives that server a key, the key-less URL's events belong to it.
+ALTER TABLE devices ADD COLUMN legacy_server_key TEXT; -- NULL = the original server
+
 -- SQLite can't change a primary key in place, so prints is rebuilt with server_key in it.
 CREATE TABLE prints_new (
   relay_token  TEXT NOT NULL REFERENCES devices(relay_token) ON DELETE CASCADE,

@@ -25,7 +25,7 @@ import {
   stateKey,
   wantsAlert,
 } from "./events";
-import { type PollCredentialsBody, hookTarget, pollCredentials } from "./servers";
+import { type PollCredentialsBody, hookServerKey, hookTarget, pollCredentials } from "./servers";
 
 export interface Env {
   DB: D1Database;
@@ -47,6 +47,8 @@ interface DeviceRow {
   last_push_at?: number | null;
   /** Set when a push-to-start went out; cleared when nothing is printing. */
   start_sent_at?: number | null;
+  /** The keyed server that key-less webhooks belong to (an upgraded phone's original server). */
+  legacy_server_key?: string | null;
 }
 
 /** One Bambuddy server the relay polls for a phone. */
@@ -92,7 +94,8 @@ async function readJson<T>(req: Request): Promise<T | null> {
   }
 }
 
-const DEVICE_COLS = "relay_token, device_token, environment, start_token, last_state, last_push_at, start_sent_at";
+const DEVICE_COLS =
+  "relay_token, device_token, environment, start_token, last_state, last_push_at, start_sent_at, legacy_server_key";
 const PRINT_COLS = "printer, phase, progress, finish_at, job, updated_at, layer, total_layers";
 
 async function getDevice(env: Env, relayToken: string): Promise<DeviceRow | null> {
@@ -201,7 +204,15 @@ async function setPollCredentials(req: Request, env: Env): Promise<Response> {
   // The single-server key used to live on devices; poll_servers holds it now, so drop the old copy.
   const clearOldCopy = env.DB.prepare("UPDATE devices SET server_url = NULL, poll_key = NULL WHERE relay_token = ?").bind(token);
   if (!creds.server) {
-    await env.DB.batch([...forget(creds.serverKey), clearOldCopy]);
+    await env.DB.batch([
+      ...forget(creds.serverKey),
+      clearOldCopy,
+      // Key-less webhooks go back to the original server once the server they belonged to is gone.
+      env.DB.prepare("UPDATE devices SET legacy_server_key = NULL WHERE relay_token = ? AND legacy_server_key = ?").bind(
+        token,
+        creds.serverKey,
+      ),
+    ]);
     return new Response(null, { status: 204 });
   }
   const sealed = await seal(env.POLL_KEY_SECRET, creds.server.apiKey);
@@ -214,6 +225,10 @@ async function setPollCredentials(req: Request, env: Env): Promise<Response> {
     // An upgraded app re-registers its original server under a real key; without this it'd be polled (and shown) twice.
     ...(creds.serverKey ? forget("") : []),
     clearOldCopy,
+    // The upgraded phone's webhook still uses the key-less URL in this server's Bambuddy.
+    ...(creds.legacyHook
+      ? [env.DB.prepare("UPDATE devices SET legacy_server_key = ? WHERE relay_token = ?").bind(creds.serverKey, token)]
+      : []),
   ]);
   return new Response(null, { status: 204 });
 }
@@ -255,9 +270,10 @@ function upsertPrint(env: Env, relayToken: string, serverKey: string, r: PrintRo
   ).bind(relayToken, serverKey, r.printer, r.phase, r.progress, r.finish_at, r.job, r.updated_at, r.layer ?? 0, r.total_layers ?? 0);
 }
 
-async function hook(req: Request, env: Env, relayToken: string, serverKey: string): Promise<Response> {
+async function hook(req: Request, env: Env, relayToken: string, pathKey: string): Promise<Response> {
   const device = await getDevice(env, relayToken);
   if (!device) return json({ error: "unknown device" }, 404);
+  const serverKey = hookServerKey(pathKey, device.legacy_server_key);
   const w = await readJson<BambuddyWebhook>(req);
   if (!w) return json({ error: "expected Bambuddy generic webhook JSON" }, 400);
   const key = apnsKey(env, device.environment);

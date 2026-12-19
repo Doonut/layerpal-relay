@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
 import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
-import { hookTarget, pollCredentials } from "../src/servers";
+import { hookServerKey, hookTarget, pollCredentials } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -226,13 +226,14 @@ describe("More than one Bambuddy server", () => {
     expect(pollCredentials({ relay_token: "t", server_url: "https://bambuddy.example.test/sub", api_key: "bb_k" })).toEqual({
       serverKey: "",
       server: { url: "https://bambuddy.example.test/sub/", apiKey: "bb_k" },
+      legacyHook: false,
     });
     expect(pollCredentials({ relay_token: "t", server_url: "https://bambuddy.example.test", api_key: "bb_k", server_key: "" })).toMatchObject({
       serverKey: "",
       server: { url: "https://bambuddy.example.test/" },
     });
     // No URL or key: stop polling that server.
-    expect(pollCredentials({ relay_token: "t" })).toEqual({ serverKey: "", server: null });
+    expect(pollCredentials({ relay_token: "t" })).toEqual({ serverKey: "", server: null, legacyHook: false });
     expect(pollCredentials({ relay_token: "t", server_url: "http://bambuddy.example.test", api_key: "bb_k" })).toHaveProperty("error");
     expect(pollCredentials({ relay_token: "t", server_url: "not a url", api_key: "bb_k" })).toEqual({ error: "bad server_url" });
   });
@@ -249,10 +250,12 @@ describe("More than one Bambuddy server", () => {
     expect(pollCredentials(body)).toEqual({
       serverKey: shop.server_key,
       server: { url: "https://shop.example.test/", apiKey: "bb_k" },
+      legacyHook: false,
     });
     expect(pollCredentials({ relay_token: "t", server_key: home.server_key })).toEqual({
       serverKey: home.server_key,
       server: null,
+      legacyHook: false,
     });
     expect(pollCredentials({ relay_token: "t", server_key: "A-Z-0-9" })).toMatchObject({ serverKey: "A-Z-0-9" });
   });
@@ -288,5 +291,28 @@ describe("More than one Bambuddy server", () => {
     expect(keyed.aps["thread-id"]).toBe(`printer-${shop.server_key}-X1C`);
     expect(keyed.bambuddy).toEqual({ event_type: "print_failed", server_key: shop.server_key, printer_name: "X1C" });
     expect(keyed.aps.alert).toEqual(original.aps.alert);
+  });
+
+  it("files an upgraded phone's key-less webhooks under the server the app says they come from", () => {
+    const creds = { relay_token: "t", server_url: "https://home.example.test", api_key: "bb_k" };
+    expect(pollCredentials({ ...creds, server_key: home.server_key, legacy_hook: true })).toMatchObject({ legacyHook: true });
+    // Only for a keyed server, and only for a real true.
+    expect(pollCredentials({ ...creds, legacy_hook: true })).toMatchObject({ serverKey: "", legacyHook: false });
+    expect(pollCredentials({ ...creds, server_key: home.server_key })).toMatchObject({ legacyHook: false });
+    expect(pollCredentials({ ...creds, server_key: home.server_key, legacy_hook: "true" as unknown as boolean })).toMatchObject({
+      legacyHook: false,
+    });
+
+    // Key-less path: the legacy server when one is set, the original server otherwise.
+    expect(hookServerKey("", home.server_key)).toBe(home.server_key);
+    expect(hookServerKey("", null)).toBe("");
+    expect(hookServerKey("", undefined)).toBe("");
+    // A keyed path is always that server's.
+    expect(hookServerKey(shop.server_key, home.server_key)).toBe(shop.server_key);
+
+    const w = { event: "print_failed", title: "Print failed", message: "Spaghetti", printer: "X1C" };
+    const p = alertPayload(w, hookServerKey("", home.server_key)) as { aps: Record<string, unknown>; bambuddy: Record<string, unknown> };
+    expect(p.aps["thread-id"]).toBe(`printer-${home.server_key}-X1C`);
+    expect(p.bambuddy.server_key).toBe(home.server_key);
   });
 });
