@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
 import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
-import { hookServerKey, hookTarget, pollCredentials, sameServer } from "../src/servers";
+import { adoptLegacy, hookServerKey, hookTarget, pollCredentials, sameServer } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
@@ -285,6 +285,21 @@ describe("More than one Bambuddy server", () => {
     expect(sameServer(original, keyed("https://bambuddy.example.test/other/"))).toBe(false);
     expect(sameServer(original, keyed("https://bambuddy.example.test:8443/"))).toBe(false);
     expect(sameServer("not a url", original)).toBe(false);
+  });
+
+  it("reads a request to file the original server under a key", () => {
+    expect(adoptLegacy({ relay_token: "t", server_key: home.server_key, adopt_legacy: true })).toEqual({ serverKey: home.server_key });
+    // URL and key are ignored: the relay already has the original server's.
+    expect(
+      adoptLegacy({ relay_token: "t", server_key: home.server_key, adopt_legacy: true, server_url: "https://x.example.test", api_key: "bb_k" }),
+    ).toEqual({ serverKey: home.server_key });
+    for (const server_key of [undefined, "", "not_a_key", "a".repeat(65)]) {
+      expect(adoptLegacy({ relay_token: "t", server_key, adopt_legacy: true })).toEqual({ error: "bad server_key" });
+    }
+    // Anything but a real true is an ordinary poll-credentials request.
+    expect(adoptLegacy({ relay_token: "t", server_key: home.server_key })).toBeNull();
+    expect(adoptLegacy({ relay_token: "t", server_key: home.server_key, adopt_legacy: false })).toBeNull();
+    expect(adoptLegacy({ relay_token: "t", server_key: home.server_key, adopt_legacy: "true" as unknown as boolean })).toBeNull();
   });
 
   it("reads both webhook path forms", () => {

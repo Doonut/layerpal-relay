@@ -90,6 +90,8 @@ Request bodies are JSON.
   - `legacy_hook`: `true`, together with a `server_key`, when the phone's key-less webhook URL is the one installed in this server's Bambuddy (a phone set up before it could follow more than one server). Events posted to the key-less URL then count as this server's.
 
   Leave out `server_url` or `api_key` to stop checking that server and forget its printers.
+
+  An upgraded app calls it once with `relay_token`, `server_key` and `adopt_legacy: true` to file its original server and that server's printers under that `server_key`, without sending the server's key again. Events posted to the key-less webhook URL then count as that server's too.
 - `POST /v1/hook/<relay_token>` or `POST /v1/hook/<relay_token>/<server_key>`: where Bambuddy posts its webhook events. A server the app set up with a `server_key` gets the `webhook_url` from `register` with that `server_key` added as the last path segment. Alerts for a printer on a keyed server carry that `server_key`.
 - `DELETE /v1/devices/<relay_token>` removes a phone.
 - `GET /health` shows which APNs environments are set up and whether polling is turned on.

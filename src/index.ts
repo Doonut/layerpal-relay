@@ -25,7 +25,7 @@ import {
   stateKey,
   wantsAlert,
 } from "./events";
-import { type PollCredentialsBody, hookServerKey, hookTarget, pollCredentials, sameServer } from "./servers";
+import { type PollCredentialsBody, adoptLegacy, hookServerKey, hookTarget, pollCredentials, sameServer } from "./servers";
 
 export interface Env {
   DB: D1Database;
@@ -194,15 +194,21 @@ async function setPollCredentials(req: Request, env: Env): Promise<Response> {
   if (!env.POLL_KEY_SECRET) return json({ error: "polling not configured" }, 503);
   const body = await readJson<PollCredentialsBody>(req);
   if (!body?.relay_token || !(await getDevice(env, body.relay_token))) return json({ error: "unknown device" }, 404);
+  const token = body.relay_token;
+  // The single-server key used to live on devices; poll_servers holds it now, so drop the old copy.
+  const clearOldCopy = env.DB.prepare("UPDATE devices SET server_url = NULL, poll_key = NULL WHERE relay_token = ?").bind(token);
+  const adopt = adoptLegacy(body);
+  if (adopt) {
+    if ("error" in adopt) return json({ error: adopt.error }, 400);
+    await env.DB.batch([...adoptOriginal(env, token, adopt.serverKey), clearOldCopy]);
+    return new Response(null, { status: 204 });
+  }
   const creds = pollCredentials(body);
   if ("error" in creds) return json({ error: creds.error }, 400);
-  const token = body.relay_token;
   const forget = (serverKey: string) => [
     env.DB.prepare("DELETE FROM poll_servers WHERE relay_token = ? AND server_key = ?").bind(token, serverKey),
     env.DB.prepare("DELETE FROM prints WHERE relay_token = ? AND server_key = ?").bind(token, serverKey),
   ];
-  // The single-server key used to live on devices; poll_servers holds it now, so drop the old copy.
-  const clearOldCopy = env.DB.prepare("UPDATE devices SET server_url = NULL, poll_key = NULL WHERE relay_token = ?").bind(token);
   if (!creds.server) {
     await env.DB.batch([
       ...forget(creds.serverKey),
@@ -237,6 +243,25 @@ async function setPollCredentials(req: Request, env: Env): Promise<Response> {
       : []),
   ]);
   return new Response(null, { status: 204 });
+}
+
+/** Files the phone's original ('') server, its printers and its key-less webhooks under serverKey. Safe to repeat. */
+function adoptOriginal(env: Env, token: string, serverKey: string): D1PreparedStatement[] {
+  return [
+    // Its credentials move to the key, unless the app has already set that server up under it (then the keyed row wins).
+    env.DB.prepare(
+      "UPDATE poll_servers SET server_key = ? WHERE relay_token = ? AND server_key = '' " +
+        "AND NOT EXISTS (SELECT 1 FROM poll_servers WHERE relay_token = ? AND server_key = ?)",
+    ).bind(serverKey, token, token, serverKey),
+    env.DB.prepare("DELETE FROM poll_servers WHERE relay_token = ? AND server_key = ''").bind(token),
+    // Its printers move too, except where the keyed server already has a row for that printer.
+    env.DB.prepare(
+      "DELETE FROM prints WHERE relay_token = ? AND server_key = '' " +
+        "AND printer IN (SELECT printer FROM prints WHERE relay_token = ? AND server_key = ?)",
+    ).bind(token, token, serverKey),
+    env.DB.prepare("UPDATE prints SET server_key = ? WHERE relay_token = ? AND server_key = ''").bind(serverKey, token),
+    env.DB.prepare("UPDATE devices SET legacy_server_key = ? WHERE relay_token = ?").bind(serverKey, token),
+  ];
 }
 
 async function registerActivity(req: Request, env: Env): Promise<Response> {

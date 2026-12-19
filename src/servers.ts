@@ -18,6 +18,8 @@ export interface PollCredentialsBody {
   server_key?: string;
   /** With a server_key: this server is the one the phone's key-less webhook URL is installed in. */
   legacy_hook?: boolean;
+  /** With a server_key: file the phone's original ('') server, and its printers, under that key. */
+  adopt_legacy?: boolean;
 }
 
 /** What a poll-credentials request asks for: poll a server with this key, or stop polling it (server null). */
@@ -45,6 +47,15 @@ export function pollCredentials(body: PollCredentialsBody): PollCredentials | { 
     server: { url: pollBase(server), apiKey: body.api_key },
     legacyHook,
   };
+}
+
+/**
+ * An upgraded app filing the phone's original server under that server's key (it can't send the
+ * server's read-only key again). Null when the request isn't one; server_url and api_key are ignored.
+ */
+export function adoptLegacy(body: PollCredentialsBody): { serverKey: string } | { error: string } | null {
+  if (body.adopt_legacy !== true) return null;
+  return typeof body.server_key === "string" && isServerKey(body.server_key) ? { serverKey: body.server_key } : { error: "bad server_key" };
 }
 
 /** Whether two server URLs are the same server once normalised the way the relay stores them. */
