@@ -180,12 +180,17 @@ async function register(req: Request, env: Env, url: URL): Promise<Response> {
       env.DB.prepare("DELETE FROM prints WHERE relay_token = ?").bind(token),
     ]);
   }
-  const polled = await env.DB.prepare("SELECT 1 FROM poll_servers WHERE relay_token = ? LIMIT 1").bind(token).first();
+  const polled = await env.DB.prepare("SELECT server_key FROM poll_servers WHERE relay_token = ?")
+    .bind(token)
+    .all<{ server_key: string }>();
+  const polledServers = polled.results.map((r) => r.server_key);
   return json({
     relay_token: token,
     webhook_url: `${url.origin}/v1/hook/${token}`,
     push_ready: !!apnsKey(env, environment),
-    polling: !!polled,
+    polling: polledServers.length > 0,
+    // Which servers the relay checks for this phone ("" is the original server), so the app can fill gaps.
+    polled_servers: polledServers,
   });
 }
 

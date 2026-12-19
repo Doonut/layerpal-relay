@@ -83,7 +83,7 @@ npx wrangler d1 execute layerpal-relay --remote --file migrations/0004_multi_ser
 
 Request bodies are JSON.
 
-- `POST /v1/register` with `device_token`, `environment` (`sandbox` or `production`) and optionally `push_to_start_token`, `relay_token` (to update an existing registration) and `live_activities` (`false` turns the Lock Screen card off). Returns `relay_token`, `webhook_url`, `push_ready`, and `polling`, which is true when the relay has at least one Bambuddy server to check for the phone.
+- `POST /v1/register` with `device_token`, `environment` (`sandbox` or `production`) and optionally `push_to_start_token`, `relay_token` (to update an existing registration) and `live_activities` (`false` turns the Lock Screen card off). Returns `relay_token`, `webhook_url`, `push_ready`, `polling`, which is true when the relay has at least one Bambuddy server to check for the phone, and `polled_servers`, the `server_key` of each of those servers (`""` for the original one).
 - `POST /v1/activity` with `relay_token` and `push_token`, the update token of the running Lock Screen card.
 - `POST /v1/poll-credentials` with `relay_token`, `server_url` (https only) and `api_key`, and optionally:
   - `server_key`: the app's id for this Bambuddy server (letters, digits and hyphens, up to 64). Without it, the request is about the phone's only server, as in earlier versions of the app. Setting a server with a `server_key` at the same address replaces that earlier key-less entry; a different address is added alongside it.
