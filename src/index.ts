@@ -399,9 +399,16 @@ async function pollDevice(env: Env, device: DeviceRow, servers: PollServer[]): P
 
 /** Refreshes one server's rows in prints and records how the poll went. Throws if the server couldn't be read. */
 async function pollServer(env: Env, secret: string, s: PollServer, nowS: number): Promise<void> {
-  const setError = (error: string | null) =>
+  const setError = (error: string) =>
     env.DB.prepare("UPDATE poll_servers SET last_poll_error = ? WHERE relay_token = ? AND server_key = ?").bind(
       error,
+      s.relay_token,
+      s.server_key,
+    );
+  // updated_at tells a print that went quiet from one only webhooks report (see isQuiet).
+  const setAnswered = () =>
+    env.DB.prepare("UPDATE poll_servers SET last_poll_error = NULL, updated_at = ? WHERE relay_token = ? AND server_key = ?").bind(
+      nowS * 1000,
       s.relay_token,
       s.server_key,
     );
@@ -426,7 +433,7 @@ async function pollServer(env: Env, secret: string, s: PollServer, nowS: number)
       .all<PrintRow>();
     const existing = new Map(existingRows.map((r) => [r.printer, r]));
     const rows = rowsFromStatuses(printers, statuses, existing, nowS);
-    await env.DB.batch([...rows.map((r) => upsertPrint(env, s.relay_token, s.server_key, r)), setError(null)]);
+    await env.DB.batch([...rows.map((r) => upsertPrint(env, s.relay_token, s.server_key, r)), setAnswered()]);
   } catch (e) {
     await setError(String(e).slice(0, 300)).run();
     throw e;
@@ -443,7 +450,10 @@ async function syncActivity(
   nowS: number,
   opts: { force: boolean; starter?: string },
 ): Promise<string> {
-  const { results: rows } = await env.DB.prepare(`SELECT server_key, ${PRINT_COLS} FROM prints WHERE relay_token = ?`)
+  const { results: rows } = await env.DB.prepare(
+    `SELECT server_key, ${PRINT_COLS}, (SELECT s.updated_at / 1000 FROM poll_servers s ` +
+      "WHERE s.relay_token = prints.relay_token AND s.server_key = prints.server_key) AS polled_at FROM prints WHERE relay_token = ?",
+  )
     .bind(device.relay_token)
     .all<PrintRow>();
   const state = activityState(rows, nowS);

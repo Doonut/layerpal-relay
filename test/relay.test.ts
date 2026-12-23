@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { p8ToDer, providerToken } from "../src/apns";
 import { open, seal } from "../src/crypto";
-import { type PrintRow, RECENT_DONE_S, activityState, alertPayload, parseMinutes, printUpdate, rowsFromStatuses, stateKey, wantsAlert } from "../src/events";
+import {
+  POLLED_MAX_AGE_S,
+  type PrintRow,
+  RECENT_DONE_S,
+  WEBHOOK_MAX_AGE_S,
+  activityState,
+  alertPayload,
+  parseMinutes,
+  printUpdate,
+  rowsFromStatuses,
+  stateKey,
+  wantsAlert,
+} from "../src/events";
 import { adoptLegacy, hookServerKey, hookTarget, pollCredentials, sameServer } from "../src/servers";
 
 async function makeP8(): Promise<{ pem: string; pub: CryptoKey }> {
@@ -88,6 +100,30 @@ describe("Bambuddy webhook mapping", () => {
     // 20% done with 60 min left => 75 min total => started 15 min ago
     expect(p2s.startAt).toBe(now - 15 * 60);
     expect(s.prints.find((p) => p.printer === "A1")!.startAt).toBe(0); // paused bars don't animate
+  });
+
+  it("leaves out an active print that has gone quiet, sooner when its server has answered since", () => {
+    const row = (age: number, more: Partial<PrintRow>): PrintRow => ({
+      printer: "X1C",
+      phase: "printing",
+      progress: 40,
+      finish_at: now + 36_000,
+      job: "Bracket",
+      updated_at: now - age,
+      ...more,
+    });
+    const shown = (r: PrintRow) => activityState([r], now).printing === 1;
+    // Read every minute: the last poll that answered was the row's, or a later one its printer wasn't in.
+    expect(shown(row(POLLED_MAX_AGE_S, { polled_at: now - POLLED_MAX_AGE_S }))).toBe(true);
+    expect(shown(row(POLLED_MAX_AGE_S + 1, { polled_at: now - POLLED_MAX_AGE_S - 1 }))).toBe(false);
+    expect(shown(row(POLLED_MAX_AGE_S + 1, { polled_at: now }))).toBe(false);
+    // From webhooks only: until well past the expected finish.
+    for (const polled_at of [undefined, null, now - 90_000]) {
+      expect(shown(row(30_000, { polled_at }))).toBe(true);
+      expect(shown(row(30_000, { polled_at, finish_at: now - WEBHOOK_MAX_AGE_S - 1 }))).toBe(false);
+      expect(shown(row(WEBHOOK_MAX_AGE_S, { polled_at, finish_at: 0 }))).toBe(true);
+      expect(shown(row(WEBHOOK_MAX_AGE_S + 1, { polled_at, finish_at: 0 }))).toBe(false);
+    }
   });
 
   it("maps a bulk status snapshot to card rows (ignoring idle printers and the auth-lock HMS)", () => {

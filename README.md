@@ -9,7 +9,7 @@ Apple only accepts pushes for an app from a server that holds that app's APNs ke
 1. LayerPal registers the phone at `POST /v1/register` and gets back a private webhook URL (`/v1/hook/<token>`).
 2. The app adds that URL to your Bambuddy as a stock **Webhook** notification provider. If you use more than one Bambuddy server, each one gets the URL with that server's id on the end. Bambuddy doesn't need any changes.
 3. When Bambuddy posts an event, the relay sends an APNs alert to the phone and refreshes the Live Activity.
-4. While a print is running, a cron job checks each of your Bambuddy servers once a minute and updates the Lock Screen card. It uses a read-only API key for each server that the app hands over at `POST /v1/poll-credentials`. The keys are encrypted at rest with AES-GCM.
+4. While a print is running, a cron job checks each of your Bambuddy servers once a minute and updates the Lock Screen card. It uses a read-only API key for each server that the app hands over at `POST /v1/poll-credentials`. The keys are encrypted at rest with AES-GCM. If a printer or its server goes offline mid-print, that print leaves the card after 15 minutes without news and comes back when the server answers again.
 
 The relay stores each phone's push tokens and, for each Bambuddy server the app sets up, its address and that read-only key. It also keeps the latest state of each printer's job for the Lock Screen card. It doesn't store print files, camera images or passwords. `DELETE /v1/devices/<token>` removes a phone and everything stored for it.
 

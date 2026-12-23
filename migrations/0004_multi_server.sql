@@ -8,7 +8,7 @@ CREATE TABLE poll_servers (
   server_url      TEXT NOT NULL,    -- the server's Bambuddy address
   poll_key        TEXT NOT NULL,    -- read-only API key, AES-GCM ciphertext (iv:ct, base64)
   last_poll_error TEXT,
-  updated_at      INTEGER NOT NULL, -- epoch ms
+  updated_at      INTEGER NOT NULL, -- epoch ms: when the server last answered a poll, or the app last set it up
   PRIMARY KEY (relay_token, server_key)
 );
 INSERT INTO poll_servers (relay_token, server_key, server_url, poll_key, last_poll_error, updated_at)

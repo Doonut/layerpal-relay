@@ -44,6 +44,13 @@ export const ACTIVITY_TYPE = "PrintsActivityAttributes";
 const ACTIVE = new Set(["preparing", "printing", "paused", "error"]);
 /** Finished prints stay on the card this long so you see "done". */
 export const RECENT_DONE_S = 15 * 60;
+/**
+ * An active print the relay reads from its server every minute leaves the card after this long without
+ * news: its printer or server is offline. The same age at which the card itself goes stale.
+ */
+export const POLLED_MAX_AGE_S = 15 * 60;
+/** A print known only from webhooks, which can be hours apart, stays this long past its last event or expected finish. */
+export const WEBHOOK_MAX_AGE_S = 3 * 60 * 60;
 const MAX_ROWS = 4;
 /** HMS 0500-0500-0001-0007: cloud-mode authorization lock, not a real fault. */
 const AUTH_LOCK = "0500050000010007";
@@ -61,6 +68,8 @@ export interface PrintRow {
   total_layers?: number;
   /** Which of the phone's Bambuddy servers the printer is on: the app's id for it, "" for the original one. */
   server_key?: string;
+  /** Epoch seconds the relay last read the printer's server; null or absent if it never polls it. */
+  polled_at?: number | null;
 }
 
 /** Bambuddy formats durations as "2h 5m" or "45m" ("Unknown" when missing). */
@@ -197,9 +206,19 @@ export function impliedStart(r: PrintRow): number {
 
 const RANK: Record<string, number> = { error: 0, paused: 1, printing: 2, preparing: 2 };
 
+/**
+ * Whether an active print has gone quiet for too long to still call it active. It comes back with
+ * its next update.
+ */
+export function isQuiet(r: PrintRow, nowS: number): boolean {
+  // Its server has answered since: the row's last news was that answer, or its printer wasn't in it.
+  if ((r.polled_at ?? 0) >= r.updated_at) return nowS - r.updated_at > POLLED_MAX_AGE_S;
+  return nowS - Math.max(r.updated_at, r.finish_at) > WEBHOOK_MAX_AGE_S;
+}
+
 /** Problems first, then soonest-finishing prints, then recently finished. */
 export function activityState(rows: PrintRow[], nowS: number): ActivityState {
-  const keep = rows.filter((r) => isActive(r.phase) || nowS - r.updated_at <= RECENT_DONE_S);
+  const keep = rows.filter((r) => (isActive(r.phase) ? !isQuiet(r, nowS) : nowS - r.updated_at <= RECENT_DONE_S));
   keep.sort((a, b) => {
     const ra = RANK[a.phase] ?? 3;
     const rb = RANK[b.phase] ?? 3;
